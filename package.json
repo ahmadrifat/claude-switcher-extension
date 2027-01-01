@@ -3,7 +3,7 @@
   "displayName": "Claude Switcher for VS Code",
   "description": "Keep several Claude accounts signed in and switch which one Claude Code uses, in VS Code and other VS Code-based apps. Not affiliated with Anthropic.",
   "icon": "images/icon.png",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "claude-switcher-vscode",
   "author": "Ahmad Abdullah Rifat",
   "license": "MIT",
@@ -24,8 +24,8 @@
     "switcher"
   ],
   "extensionKind": [
-    "ui",
-    "workspace"
+    "workspace",
+    "ui"
   ],
   "activationEvents": [
     "onStartupFinished",
@@ -107,7 +107,7 @@
     "compile": "tsc -p .",
     "watch": "tsc -watch -p .",
     "vscode:prepublish": "npm run compile",
-    "test": "npm run compile && node --test test/envsetting.test.js test/storedir.test.js test/store.test.js test/auth.test.js test/accounts.test.js test/move.test.js test/adopt.test.js test/usage.test.js test/updater.test.js",
+    "test": "npm run compile && node --test test/host.test.js test/envsetting.test.js test/storedir.test.js test/store.test.js test/auth.test.js test/accounts.test.js test/move.test.js test/adopt.test.js test/usage.test.js test/updater.test.js",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

@@ -9,6 +9,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { Acct, buildAccounts, findAccount, findById, keyOf, keyOfStored, NORMAL_KEY } from './accounts';
 import { checkStatus, claudeBinary, logout } from './auth';
+import { hostLabel, stateKey } from './host';
 import { effective, fetchUsage, pickBest, Usage, usageFresh } from './usage';
 import { compareVersions, downloadVsix, latestRelease, Release, RELEASES_PAGE } from './updater';
 import { configDirOf, gatewayVars, gatewayVarsInEnv, toArray, withAccount, withoutAccount } from './envsetting';
@@ -47,7 +48,11 @@ const followed = new Set<string>();
 // ------------------------------------------------------------------ settings and helpers
 
 const cfg = () => vscode.workspace.getConfiguration('claudeSwitcher');
-const isRemote = () => !!vscode.env.remoteName;
+/** A remote window where only the local copy is installed: it can't reach the remote side's Claude Code. */
+const wrongSide = () => !!vscode.env.remoteName && ctx.extension.extensionKind === vscode.ExtensionKind.UI;
+const host = () => hostLabel(vscode.env.remoteName);
+const sk = (key: string) => stateKey(key, vscode.env.remoteName);
+const openSettingsCommand = () => vscode.env.remoteName ? 'workbench.action.openRemoteSettingsFile' : 'workbench.action.openSettingsJson';
 const envValue = (): unknown => vscode.workspace.getConfiguration(ENV_SECTION).get(ENV_KEY);
 const envGlobal = (): unknown => vscode.workspace.getConfiguration(ENV_SECTION).inspect(ENV_KEY)?.globalValue;
 const binary = () => claudeBinary(vscode.extensions.getExtension(CLAUDE_EXT)?.extensionPath);
@@ -153,21 +158,30 @@ async function blockedByGateway(): Promise<boolean> {
     `Can't use accounts: Claude Code is set to use ${g.host ? `a gateway (${g.host})` : 'a token, API key or other provider'}. ` +
     `With ${gatewayText(g)}, Claude Code ignores the account's login, and the login could be sent to that gateway. ${fix}`,
     ...(g.inSetting.length ? ['Open settings.json'] : []));
-  if (pick === 'Open settings.json') await vscode.commands.executeCommand('workbench.action.openSettingsJson');
+  if (pick === 'Open settings.json') await vscode.commands.executeCommand(openSettingsCommand());
   return true;
 }
 
 function guard(): boolean {
-  if (isRemote()) {
-    vscode.window.showInformationMessage('Switching Claude accounts isn\'t supported in remote windows yet. Open a local window to switch.');
+  if (wrongSide()) {
+    void offerRemoteInstall();
     return false;
   }
   return true;
 }
 
+/** The extension's own page has VS Code's "Install in WSL: Ubuntu" (or SSH, container) button. */
+async function offerRemoteInstall(): Promise<void> {
+  const where = vscode.env.remoteName === 'wsl' ? 'WSL' : 'the remote machine';
+  const pick = await vscode.window.showInformationMessage(
+    `Claude Code runs in ${where} in this window, so Claude Switcher must be installed there too. Open its page and choose the "Install in…" button.`, 'Open its page');
+  if (pick) await vscode.commands.executeCommand('extension.open', ctx.extension.id);
+}
+
 // ------------------------------------------------------------------ reading state
 
 function refresh(): void {
+  if (wrongSide()) { render(); return; }
   const r = resolveStoreDir({ setting: cfg().get<string>('storeDir') || '' });
   storeDir = r.dir; storeSource = r.source;
   let stored: StoredAccount[] = [];
@@ -176,7 +190,7 @@ function refresh(): void {
     const m = readMoved(storeDir);
     if (m && fs.existsSync(m.movedTo) && !samePath(m.movedTo, storeDir)) { followed.add(storeDir); followMove(storeDir, m.movedTo).catch(() => {}); }
   }
-  for (const d of ctx.globalState.get<string[]>('leftoverStores', [])) cleanupLeftovers(d);
+  for (const d of ctx.globalState.get<string[]>(sk('leftoverStores'), [])) cleanupLeftovers(d);
   // Login checks written by other apps sharing the store.
   for (const s of stored) {
     const f = readStatus(s);
@@ -230,7 +244,7 @@ async function checkLogins(only?: Acct[]): Promise<void> {
  * recently (usage.json is shared) or the login is signed out.
  */
 async function checkUsage(only?: Acct[], maxAge = 0): Promise<void> {
-  if (usageBusy || isRemote()) return;
+  if (usageBusy || wrongSide()) return;
   usageBusy = true;
   try {
     for (const a of only || accounts) {
@@ -262,9 +276,9 @@ function usageTick(): void {
 function render(): void {
   const tip = new vscode.MarkdownString();
   status.backgroundColor = undefined;
-  if (isRemote()) {
-    status.text = '✳ Claude accounts';
-    status.tooltip = 'Switching accounts isn\'t supported in remote windows yet.';
+  if (wrongSide()) {
+    status.text = '✳ Set up Claude accounts';
+    status.tooltip = `Claude Switcher isn't installed in ${vscode.env.remoteName === 'wsl' ? 'WSL' : 'the remote machine'} yet. Click to install it there.`;
     status.show();
     return;
   }
@@ -303,7 +317,8 @@ function render(): void {
     tip.appendMarkdown(`⚠ **Accounts aren't used:** ${md(gatewayText(gw))}. Claude Code uses that instead of an account's login, so switching is off until they're removed.\n\n`);
   }
   if (process.env.CLAUDE_CONFIG_DIR) tip.appendMarkdown(`This app was started with CLAUDE\\_CONFIG\\_DIR = ${md(process.env.CLAUDE_CONFIG_DIR)}${dir ? '; the setting overrides it' : ''}.\n\n`);
-  tip.appendMarkdown(`Accounts folder: ${md(storeDir)}`);
+  const h = host();
+  tip.appendMarkdown(`Accounts folder: ${md(storeDir)}${h ? ` (${md(h)})` : ''}`);
   status.tooltip = tip;
   status.backgroundColor = level === 2 ? new vscode.ThemeColor('statusBarItem.errorBackground')
     : level === 1 ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
@@ -519,8 +534,8 @@ async function moveStore(from: string, to: string): Promise<void> {
   } finally { try { fs.unlinkSync(lock); } catch { /* gone */ } }
   log.info(`Moved ${res.moved.length} account(s); ${res.skipped.length} stayed; ${res.leftovers.length} old copies still in use.`);
   if (res.leftovers.length) {
-    const list = new Set(ctx.globalState.get<string[]>('leftoverStores', [])); list.add(from);
-    await ctx.globalState.update('leftoverStores', [...list]);
+    const list = new Set(ctx.globalState.get<string[]>(sk('leftoverStores'), [])); list.add(from);
+    await ctx.globalState.update(sk('leftoverStores'), [...list]);
   }
   await remapEnv(from, to);
   refresh();
@@ -644,7 +659,8 @@ async function cmdSwitch(): Promise<void> {
   if (!guard()) return;
   refresh();
   const qp = vscode.window.createQuickPick<Item>();
-  qp.title = 'Claude account for new Claude Code sessions';
+  const h = host();
+  qp.title = `Claude account for new Claude Code sessions${h ? ` (${h})` : ''}`;
   qp.matchOnDescription = true; qp.matchOnDetail = true;
   qp.items = items();
   qp.onDidTriggerItemButton(async e => {
@@ -666,6 +682,7 @@ async function cmdSwitch(): Promise<void> {
 
 /** Pick one or more accounts and remove them. */
 async function cmdRemove(): Promise<void> {
+  if (!guard()) return;
   refresh();
   if (!accounts.length) { toast('There are no accounts to remove.'); return; }
   const cur = currentAcct();
@@ -703,6 +720,7 @@ async function cmdUseNormal(): Promise<void> {
 }
 
 async function cmdCheck(): Promise<void> {
+  if (!guard()) return;
   if (!binary()) { vscode.window.showWarningMessage('Checking logins needs the Claude Code extension (anthropic.claude-code).'); return; }
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Checking Claude logins and usage' }, async () => { await checkLogins(); await checkUsage(); });
   const out = accounts.filter(a => a.login === 'signedOut').length;
@@ -710,6 +728,7 @@ async function cmdCheck(): Promise<void> {
 }
 
 async function cmdChooseFolder(): Promise<void> {
+  if (!guard()) return;
   const pick = await vscode.window.showOpenDialog({
     title: 'Folder for Claude accounts (shared by every app that points here)', canSelectFolders: true, canSelectFiles: false,
     canSelectMany: false, defaultUri: vscode.Uri.file(fs.existsSync(storeDir) ? storeDir : os.homedir()), openLabel: 'Use this folder',
@@ -732,7 +751,7 @@ async function setStoreDir(dir: string): Promise<void> {
  * logins that `claude auth status` says are signed in, and not already listed.
  */
 async function adopt(): Promise<void> {
-  if (isRemote() || ctx.globalState.get('adopted.v1')) return;
+  if (ctx.globalState.get(sk('adopted.v1'))) return;
   const bin = binary();
   if (!bin) return; // no Claude extension yet: try again next start
   refresh();
@@ -760,7 +779,7 @@ async function adopt(): Promise<void> {
     log.warn(`Couldn't add the existing Claude login: ${(e as Error).message}`);
     return; // try again next start
   }
-  await ctx.globalState.update('adopted.v1', true);
+  await ctx.globalState.update(sk('adopted.v1'), true);
   if (!added.length) return;
   if (!readPointer()) { try { writePointer(storeDir); } catch { /* read-only home */ } }
   log.info(`Added ${added.length} existing Claude login(s) to the list.`);
@@ -776,10 +795,10 @@ async function offerPointer(): Promise<void> {
   try { n = listAccounts(p).length; } catch { return; }
   if (!n) return;
   const key = `declinedStore:${p.toLowerCase()}`;
-  if (ctx.globalState.get(key)) return;
+  if (ctx.globalState.get(sk(key))) return;
   const pick = await vscode.window.showInformationMessage(`Found ${n} account${n === 1 ? '' : 's'} in ${p}. Use them?`, 'Use them', 'Not now');
   if (pick === 'Use them') await setStoreDir(p);
-  else if (pick === 'Not now') await ctx.globalState.update(key, true);
+  else if (pick === 'Not now') await ctx.globalState.update(sk(key), true);
 }
 
 // ------------------------------------------------------------------ updates from GitHub (INSTRUCTIONS.md 0.10)
@@ -803,20 +822,20 @@ async function checkForUpdates(manual: boolean): Promise<void> {
       if (manual) vscode.window.showWarningMessage(`Couldn't check for updates: ${(e as Error).message}`);
       return;
     }
-    await ctx.globalState.update('updateCheckedAt', Date.now());
+    await ctx.globalState.update(sk('updateCheckedAt'), Date.now());
     if (!rel || compareVersions(rel.version, myVersion()) <= 0) {
       log.info(`Update check: ${rel ? `latest is ${rel.version}` : 'no release yet'}; this is ${myVersion()}.`);
       if (manual) toast(`You have the latest version (${myVersion()}).`);
       return;
     }
     log.info(`Update available: ${rel.version} (this is ${myVersion()}).`);
-    if (!manual && ctx.globalState.get('skipVersion') === rel.version) return;
+    if (!manual && ctx.globalState.get(sk('skipVersion')) === rel.version) return;
     if (!manual && cfg().get<boolean>('autoUpdate', false)) { await installUpdate(rel); return; }
     const pick = await vscode.window.showInformationMessage(`Claude Switcher ${rel.version} is available (you have ${myVersion()}).`,
       'Update', 'Release notes', ...(manual ? [] : ['Skip this version']));
     if (pick === 'Update') await installUpdate(rel);
     else if (pick === 'Release notes') await vscode.env.openExternal(vscode.Uri.parse(rel.notesUrl));
-    else if (pick === 'Skip this version') await ctx.globalState.update('skipVersion', rel.version);
+    else if (pick === 'Skip this version') await ctx.globalState.update(sk('skipVersion'), rel.version);
   } finally { updating = false; }
 }
 
@@ -840,8 +859,8 @@ async function installUpdate(rel: Release): Promise<void> {
 /** At start: once a day at most, unless turned off. */
 function scheduleUpdateCheck(): NodeJS.Timeout {
   return setTimeout(() => {
-    if (!cfg().get<boolean>('checkForUpdates', true)) return;
-    const last = ctx.globalState.get<number>('updateCheckedAt', 0);
+    if (wrongSide() || !cfg().get<boolean>('checkForUpdates', true)) return;
+    const last = ctx.globalState.get<number>(sk('updateCheckedAt'), 0);
     if (Date.now() - last < UPDATE_EVERY_MS) return;
     checkForUpdates(false).catch(() => {});
   }, 30000);
@@ -854,6 +873,7 @@ const uriHandler: vscode.UriHandler = {
     const q = new URLSearchParams(uri.query);
     const route = uri.path.replace(/^\/+/, '');
     log.info(`Link: /${route}`);
+    if (!guard()) return;
     if (route === 'refresh') { refresh(); await checkLogins(); return; }
     if (route === 'switch') {
       refresh();
@@ -887,13 +907,14 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('claudeSwitcher.addAccount', () => signIn(null)),
     vscode.commands.registerCommand('claudeSwitcher.removeAccount', cmdRemove),
     vscode.commands.registerCommand('claudeSwitcher.useBest', cmdUseBest),
-    vscode.commands.registerCommand('claudeSwitcher.checkForUpdates', () => checkForUpdates(true)),
+    vscode.commands.registerCommand('claudeSwitcher.checkForUpdates', async () => { if (guard()) await checkForUpdates(true); }),
     vscode.commands.registerCommand('claudeSwitcher.useNormal', cmdUseNormal),
     vscode.commands.registerCommand('claudeSwitcher.checkLogins', cmdCheck),
     vscode.commands.registerCommand('claudeSwitcher.chooseFolder', cmdChooseFolder),
     vscode.commands.registerCommand('claudeSwitcher.showLog', () => log.show()),
     vscode.window.registerUriHandler(uriHandler),
     vscode.workspace.onDidChangeConfiguration(e => {
+      if (wrongSide()) return; // these settings are the remote side's
       if (e.affectsConfiguration('claudeSwitcher.storeDir')) {
         onStoreChanged(storeDir, storeSource).catch(err => log.error(`Moving accounts failed: ${(err as Error).message}`));
         return;
@@ -902,7 +923,8 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
   refresh();
-  log.info(`Accounts folder source: ${storeSource}. ${accounts.length} account(s).`);
+  if (wrongSide()) { log.info('Remote window, but installed only on this PC: accounts are off until it is installed on the remote side.'); return; }
+  log.info(`${host() || 'Local'} (${process.platform}). Accounts folder source: ${storeSource}. ${accounts.length} account(s).`);
   // The folder offer first: adopting into this folder would hide it. A closed offer counts as answered.
   setTimeout(() => { offerPointer().catch(() => {}).then(adopt).catch(() => {}).then(() => checkLogins()).then(usageTick).catch(() => {}); }, 4000);
 }

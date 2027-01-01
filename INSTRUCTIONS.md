@@ -108,7 +108,13 @@ The extension keeps its own accounts and can add logins itself, in any VS Code-b
 - Never copies, stores or logs login files or tokens, and never writes to them. One exception, decided 2026-12-20: the usage check (0.9) reads an account's access token in memory for a single request to `api.anthropic.com`. Emails only in the UI, never in logs.
 - Never deletes a folder it doesn't own (linked and switcher accounts).
 - Gateway check (section 9) blocks switching and signing in.
-- Remote/WSL windows: not supported (said so in the UI).
+- Remote/WSL windows: 0.11.
+
+### 0.11 Remote windows: WSL, SSH, containers (0.8.0)
+- `extensionKind: ["workspace", "ui"]` (replaces section 8): VS Code runs the copy installed on the remote side, next to Claude Code, so the home folder, paths, links and `claude` binary are that machine's own. In a local window nothing changes.
+- `claudeCode.environmentVariables` and `claudeSwitcher.storeDir` are machine-scoped, so VS Code reads and writes the remote machine's settings there. Each machine has its own store and logins; never share a store between Windows and WSL (junctions, absolute paths, and two systems renewing one login).
+- `globalState` is shared by local and remote windows of an app: remote keys carry the machine and home folder (`host.ts` `stateKey`); local keys are unchanged.
+- Installed only on the PC (running as a UI extension in a remote window, `wrongSide()`): it reads and writes nothing, and the status bar offers the remote install.
 
 ## 1. Goal and scope
 
@@ -245,7 +251,7 @@ For VS Code:
 ## 8. Project setup
 
 - TypeScript, `yo code` layout, `engines.vscode` ^1.90, no runtime dependencies if possible (Node `fs`, `path`, `os`, `child_process`).
-- `extensionKind: ["ui", "workspace"]`, prefer `"ui"`: the switcher and its files are on the local Windows PC. In Remote/WSL windows, say switching isn't supported there yet.
+- `extensionKind: ["workspace", "ui"]` since 0.8.0 (0.11).
 - Activation: `onStartupFinished`.
 - Publisher/name: `claude-switcher-vscode`, display name "Claude Switcher for VS Code". Author Ahmad Abdullah Rifat, MIT licence, "Not affiliated with Anthropic" in the README, same as the switcher.
 - Package with `@vscode/vsce` (`vsce package`) into a `.vsix`; GitHub Actions like the switcher's (`ci.yml` tests on push, `release.yml` on tag `v*` builds and uploads the `.vsix` with `softprops/action-gh-release@v2`). Run `vsce package` with nothing that auto-publishes.

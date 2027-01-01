@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Works in WSL, SSH and container windows: the extension now runs on the same side as Claude Code, with that machine's own accounts folder, logins and setting. Install it there once (*Install in WSL* on its page, or Install from VSIX in the remote window).
+- A remote window where it's installed only on the PC shows **Set up Claude accounts**, which opens the page with the install button, and leaves every setting and account alone.
+- What the extension remembers (login adopted, update checks, old folders) is kept per machine.
+
 ## 0.7.0
 
 - Updates from GitHub releases: a daily check 30 seconds after start offers Update / Release notes / Skip this version; Update downloads and installs the release's `.vsix`, then asks to reload.
