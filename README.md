@@ -41,6 +41,19 @@ Accounts live in one folder: `~/.claude-switcher-ext` by default. Point every ap
 - macOS keeps Claude logins in the Keychain, tied to the folder's path: each app may ask once for Keychain access.
 - The `CLAUDE_SWITCHER_EXT_HOME` environment variable overrides the setting.
 
+## WSL, SSH and containers
+
+In a remote window Claude Code runs on the remote machine, so Claude Switcher runs there too. Install it once per machine:
+
+1. Open the WSL (or SSH, container) window.
+2. Extensions view → `...` → **Install from VSIX...**, and pick the file. In a remote window this installs it on the remote side. If it's already installed on your PC, you can click **Install in WSL: Ubuntu** on its page instead. The status bar item **Set up Claude accounts** opens that page.
+3. Reload the window.
+
+- Each machine has its own accounts folder (`~/.claude-switcher-ext` in that machine's home folder) and its own logins. Accounts from Windows don't appear in WSL: add them there once with **Add account**.
+- Switching in a WSL window changes only WSL; your Windows windows keep their account, and the other way round.
+- Don't point WSL at the Windows accounts folder (`/mnt/c/...`): its links and paths are Windows ones.
+- A container's accounts go when the container is rebuilt, unless its home folder is kept in a volume.
+
 ## Usage
 
 The status bar shows the account in use, its plan and its 5-hour limit with the time until it resets: `✳ Work · Pro · 5h 33% (2h 14m)`. It turns yellow at 80% and red at 95%. Hover for the 5-hour and weekly limits and their reset times. The account list shows every account's usage, marks the best one with ★, and offers **Use best account**.
@@ -62,7 +75,7 @@ Other tools can add entries to the accounts folder and ask the extension to swit
 ## Requirements
 
 - The Claude Code extension (`anthropic.claude-code`).
-- A local window. Remote, WSL and container windows aren't supported yet.
+- In WSL, SSH and container windows, the extension installed on the remote side too (see above).
 
 ## Settings
 
